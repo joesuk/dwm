@@ -43,6 +43,8 @@
 #include <X11/extensions/Xinerama.h>
 #endif /* XINERAMA */
 #include <X11/Xft/Xft.h>
+#include <X11/extensions/Xrender.h>
+#include <stdint.h>
 #include <X11/Xlib-xcb.h>
 #include <xcb/res.h>
 
@@ -92,7 +94,10 @@ SchemeStatus,
   SchemeTagsSel,
   SchemeTagsNorm,
   SchemeInfoSel,
-  SchemeInfoNorm}; /* color schemes */
+  SchemeInfoNorm,
+  SchemeTagsUrg}; /* color schemes */
+enum { W95Face, W95Hilight, W95Light, W95Shadow, W95Dark, W95Last }; /* bevel colors */
+enum { BevelRaised, BevelSunken, BevelTray }; /* bevel styles */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
        NetWMWindowTypeDialog, NetClientList, NetClientInfo, NetLast }; /* EWMH atoms */
@@ -221,6 +226,11 @@ static void detach(Client *c);
 static void detachstack(Client *c);
 static Monitor *dirtomon(int dir);
 static void drawbar(Monitor *m);
+static void drawbevel(int x, int y, int w, int h, int style);
+static void w95fill(int x, int y, int w, int h, int col, int dither);
+static int statustextx(Monitor *m);
+static int tagw(unsigned int i);
+static void loadtagicons(void);
 static void drawbars(void);
 static void enternotify(XEvent *e);
 static void expose(XEvent *e);
@@ -352,6 +362,11 @@ static int restart = 0;
 static int running = 1;
 static Cur *cursor[CurLast];
 static Clr **scheme;
+static Clr *w95;              /* bevel colors for the Windows 95 bar */
+static Pixmap w95stipple;    /* checkerboard for pressed buttons */
+static Picture *tagpics;     /* tag icons as XRender pictures */
+static Fnt *startfont;       /* bold font for the Start button label */
+static int startlabelw;      /* width of that label, 0 if there is none */
 static Display *dpy;
 static Drw *drw;
 static Monitor *mons, *selmon;
@@ -648,16 +663,16 @@ buttonpress(XEvent *e)
 			occ |= c->tags == 255 ? 0 : c->tags;
 		do {
 			/* do not reserve space for vacant tags */
-			if (!(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
+			if (i && !(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
 				continue;
-			x += TEXTW(tags[i]);
+			x += tagw(i);
 		} while (ev->x >= x && ++i < LENGTH(tags));
 		if (i < LENGTH(tags)) {
 			click = ClkTagBar;
 			arg.ui = 1 << i;
 		} else if (ev->x < x + TEXTW(selmon->ltsymbol))
 			click = ClkLtSymbol;
-		else if (ev->x > (x = selmon->ww - (int)TEXTW(stext) + lrpad)) {
+		else if (ev->x > (x = statustextx(selmon))) {
 			click = ClkStatusText;
 
 			char *text = rawstext;
@@ -722,6 +737,8 @@ cleanup(void)
 	for (i = 0; i < LENGTH(colors); i++)
 		free(scheme[i]);
 	free(scheme);
+	free(w95);
+	XFreePixmap(dpy, w95stipple);
 	XDestroyWindow(dpy, wmcheckwin);
 	drw_free(drw);
 	XSync(dpy, False);
@@ -961,23 +978,121 @@ dirtomon(int dir)
 	return m;
 }
 
+/* fill a rectangle with one of the bevel colors; with dither, lay a
+ * white checkerboard on top (the Windows 95 "pressed" button face) */
+void
+w95fill(int x, int y, int w, int h, int col, int dither)
+{
+	if (w <= 0 || h <= 0)
+		return;
+	XSetForeground(dpy, drw->gc, w95[col].pixel);
+	XFillRectangle(dpy, drw->drawable, drw->gc, x, y, w, h);
+	if (!dither)
+		return;
+	XSetForeground(dpy, drw->gc, w95[W95Hilight].pixel);
+	XSetStipple(dpy, drw->gc, w95stipple);
+	XSetTSOrigin(dpy, drw->gc, x, y);
+	XSetFillStyle(dpy, drw->gc, FillStippled);
+	XFillRectangle(dpy, drw->drawable, drw->gc, x, y, w, h);
+	XSetFillStyle(dpy, drw->gc, FillSolid);
+}
+
+/* draw a Windows 95 3D edge just inside the given rectangle */
+void
+drawbevel(int x, int y, int w, int h, int style)
+{
+	/* top/left and bottom/right colors, outermost ring first */
+	static const int rings[][2][2] = {
+		[BevelRaised] = { { W95Hilight, W95Dark }, { W95Light, W95Shadow } },
+		[BevelSunken] = { { W95Dark, W95Hilight }, { W95Shadow, W95Light } },
+		[BevelTray]   = { { W95Shadow, W95Hilight }, { -1, -1 } },
+	};
+	int i, b = bevelpx;
+
+	for (i = 0; i < 2 && rings[style][i][0] >= 0; i++) {
+		if (w < 2 * b || h < 2 * b)
+			return;
+		w95fill(x, y, w, b, rings[style][i][0], 0);             /* top */
+		w95fill(x, y, b, h, rings[style][i][0], 0);             /* left */
+		w95fill(x, y + h - b, w, b, rings[style][i][1], 0);     /* bottom */
+		w95fill(x + w - b, y, b, h, rings[style][i][1], 0);     /* right */
+		x += b, y += b, w -= 2 * b, h -= 2 * b;
+	}
+}
+
+/* width of a tag's cell on the bar: its icon button, or its text label */
+int
+tagw(unsigned int i)
+{
+	if (i < LENGTH(tagicons))
+		return TAGICON_SIZE + 8 * bevelpx + 2 * tagiconpad
+			+ (i == 0 && startlabelw ? startlabelw + 2 * tagiconpad : 0);
+	return TEXTW(tags[i]);
+}
+
+/* upload the icons from tagicons.h to the X server once */
+void
+loadtagicons(void)
+{
+	unsigned int i;
+	Pixmap pm;
+	GC gc;
+	XImage *img;
+	XRenderPictFormat *fmt = XRenderFindStandardFormat(dpy, PictStandardARGB32);
+
+	tagpics = ecalloc(LENGTH(tagicons), sizeof(Picture));
+	for (i = 0; i < LENGTH(tagicons); i++) {
+		pm = XCreatePixmap(dpy, root, TAGICON_SIZE, TAGICON_SIZE, 32);
+		gc = XCreateGC(dpy, pm, 0, NULL);
+		img = XCreateImage(dpy, NULL, 32, ZPixmap, 0, (char *)tagicons[i],
+			TAGICON_SIZE, TAGICON_SIZE, 32, 0);
+		img->byte_order = ImageByteOrder(dpy) == LSBFirst ? LSBFirst : MSBFirst;
+		XPutImage(dpy, pm, gc, img, 0, 0, 0, 0, TAGICON_SIZE, TAGICON_SIZE);
+		img->data = NULL; /* static data, not ours to free */
+		XDestroyImage(img);
+		tagpics[i] = XRenderCreatePicture(dpy, pm, fmt, 0, NULL);
+		XFreeGC(dpy, gc);
+		XFreePixmap(dpy, pm);
+	}
+}
+
+/* x position where the status text starts (shared by drawbar and buttonpress) */
+int
+statustextx(Monitor *m)
+{
+	/* right margin, tray edge and inner padding on the right of the text */
+	return m->ww - (int)(TEXTW(stext) - lrpad) - 3 * bevelpx - lrpad / 4;
+}
+
 void
 drawbar(Monitor *m)
 {
-	int x, w, tw = 0;
-	int boxs = drw->fonts->h / 9;
-	int boxw = drw->fonts->h / 6 + 2;
+	int x, w, tw = 0, sel, isurg;
+	int b = bevelpx;
+	int by = m->topbar ? 2 * b : 4 * b;  /* top of buttons and tray */
+	int bth = bh - 6 * b;                /* height of buttons and tray */
 	unsigned int i, occ = 0, urg = 0;
 	Client *c;
+	Picture barpic;
 
 	if(!m->showbar)
 		return;
 
-	/* draw status first so it can be overdrawn by tags later */
-	if (m == selmon) { /* status is only drawn on selected monitor */
+	/* taskbar face, with the highlight line on the edge facing the screen */
+	w95fill(0, 0, m->ww, bh, W95Face, 0);
+	w95fill(0, m->topbar ? bh - 2 * b : b, m->ww, b, W95Hilight, 0);
+	if (m->topbar)
+		w95fill(0, bh - b, m->ww, b, W95Shadow, 0);
+
+	drw->textonly = 1; /* backgrounds are painted here, not by drw_text */
+
+	/* status goes in a sunken tray, only on the selected monitor */
+	if (m == selmon && stext[0]) {
+		x = statustextx(m) - lrpad / 4 - b;
+		tw = m->ww - x + b;
+		drawbevel(x, by, m->ww - 2 * b - x, bth, BevelTray);
 		drw_setscheme(drw, scheme[SchemeStatus]);
-		tw = TEXTW(stext) - lrpad + 2; /* 2px right padding */
-		drw_text(drw, m->ww - tw, 0, tw, bh, 0, stext, 0);
+		drw_text(drw, statustextx(m), by + b, TEXTW(stext) - lrpad, bth - 2 * b, 0, stext, 0);
 	}
 
 	for (c = m->clients; c; c = c->next) {
@@ -987,23 +1102,51 @@ drawbar(Monitor *m)
 	}
 	x = 0;
 	for (i = 0; i < LENGTH(tags); i++) {
-		/* do not draw vacant tags */
-		if (!(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
+		/* do not draw vacant tags, except the first: the Start button stays put */
+		if (i && !(occ & 1 << i || m->tagset[m->seltags] & 1 << i))
 		continue;
 
-		w = TEXTW(tags[i]);
-		drw_setscheme(drw, scheme[m->tagset[m->seltags] & 1 << i ? SchemeTagsSel : SchemeTagsNorm]);
-		drw_text(drw, x, 0, w, bh, lrpad / 2, tags[i], urg & 1 << i);
+		/* each tag is a taskbar button: pressed when viewed, navy when urgent */
+		w = tagw(i);
+		sel = (m->tagset[m->seltags] & 1 << i) != 0;
+		isurg = (urg & 1 << i) != 0;
+		if (isurg) {
+			XSetForeground(dpy, drw->gc, scheme[SchemeTagsUrg][ColBg].pixel);
+			XFillRectangle(dpy, drw->drawable, drw->gc, x + b, by, w - 2 * b, bth);
+		} else
+			w95fill(x + b, by, w - 2 * b, bth, W95Face, sel);
+		drawbevel(x + b, by, w - 2 * b, bth, sel ? BevelSunken : BevelRaised);
+		/* the icon or label moves down and right when the button is pressed */
+		if (i < LENGTH(tagicons)) {
+			barpic = XRenderCreatePicture(dpy, drw->drawable,
+				XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen)), 0, NULL);
+			/* with a label (Start) the icon sits at the left, otherwise centered */
+			int ix = (i == 0 && startlabelw ? x + 4 * b + tagiconpad : x + (w - TAGICON_SIZE) / 2) + (sel ? b : 0);
+			XRenderComposite(dpy, PictOpOver, tagpics[i], None, barpic, 0, 0, 0, 0,
+				ix, by + (bth - TAGICON_SIZE) / 2 + (sel ? b : 0),
+				TAGICON_SIZE, TAGICON_SIZE);
+			XRenderFreePicture(dpy, barpic);
+			if (i == 0 && startlabelw) {
+				Fnt *mainfont = drw->fonts;
+				drw_setfontset(drw, startfont);
+				drw_setscheme(drw, scheme[isurg ? SchemeTagsUrg : SchemeTagsNorm]);
+				drw_text(drw, ix + TAGICON_SIZE + tagiconpad, by + 2 * b + (sel ? b : 0),
+					startlabelw, bth - 4 * b, 0, startlabel, 0);
+				drw_setfontset(drw, mainfont);
+			}
+		} else {
+			drw_setscheme(drw, scheme[isurg ? SchemeTagsUrg : sel ? SchemeTagsSel : SchemeTagsNorm]);
+			drw_text(drw, x + (sel ? b : 0), by + 2 * b + (sel ? b : 0), w, bth - 4 * b, lrpad / 2, tags[i], 0);
+		}
 		x += w;
 	}
 	w = TEXTW(m->ltsymbol);
-	drw_setscheme(drw, scheme[SchemeNorm]);
-	x = drw_text(drw, x, 0, w, bh, lrpad / 2, m->ltsymbol, 0);
+	if (m->ww - tw - x > w) {
+		drw_setscheme(drw, scheme[SchemeNorm]);
+		drw_text(drw, x, by, w, bth, lrpad / 2, m->ltsymbol, 0);
+	}
 
-	if ((w = m->ww - tw - x) > bh) {
-			drw_setscheme(drw, scheme[SchemeNorm]);
-			drw_rect(drw, x, 0, w, bh, 1, 1);
-		}
+	drw->textonly = 0;
 	drw_map(drw, m->barwin, 0, 0, m->ww, bh);
 }
 
@@ -1966,7 +2109,7 @@ setup(void)
 	if (!drw_fontset_create(drw, fonts, LENGTH(fonts)))
 		die("no fonts could be loaded.");
 	lrpad = drw->fonts->h;
-	bh = drw->fonts->h + 2;
+	bh = MAX((int)drw->fonts->h, LENGTH(tagicons) ? TAGICON_SIZE : 0) + 10 * bevelpx; /* room for the button bevels and margins */
 	updategeom();
 	/* init atoms */
 	utf8string = XInternAtom(dpy, "UTF8_STRING", False);
@@ -1992,6 +2135,28 @@ setup(void)
 	scheme = ecalloc(LENGTH(colors), sizeof(Clr *));
 	for (i = 0; i < LENGTH(colors); i++)
 		scheme[i] = drw_scm_create(drw, colors[i], 3);
+	w95 = drw_scm_create(drw, w95colors, W95Last);
+	loadtagicons();
+	if (startlabel && LENGTH(tagicons)) {
+		/* drw_fontset_create switches the active font set, so switch back after measuring */
+		Fnt *mainfont = drw->fonts;
+		if ((startfont = drw_fontset_create(drw, startfonts, LENGTH(startfonts))))
+			startlabelw = drw_fontset_getwidth(drw, startlabel);
+		drw_setfontset(drw, mainfont);
+	}
+	{
+		/* checkerboard with bevelpx-sized cells */
+		int cx, cy, sz = 2 * bevelpx;
+		GC sgc;
+		w95stipple = XCreatePixmap(dpy, root, sz, sz, 1);
+		sgc = XCreateGC(dpy, w95stipple, 0, NULL);
+		for (cy = 0; cy < 2; cy++)
+			for (cx = 0; cx < 2; cx++) {
+				XSetForeground(dpy, sgc, (cx + cy) % 2 == 0);
+				XFillRectangle(dpy, w95stipple, sgc, cx * bevelpx, cy * bevelpx, bevelpx, bevelpx);
+			}
+		XFreeGC(dpy, sgc);
+	}
 	/* init bars */
 	updatebars();
 	updatestatus();

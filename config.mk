@@ -15,7 +15,7 @@ XINERAMALIBS  = -lXinerama
 XINERAMAFLAGS = -DXINERAMA
 
 # freetype
-FREETYPELIBS = -lfontconfig -lXft
+FREETYPELIBS = -lfontconfig -lXft -lXrender
 FREETYPEINC = /usr/include/freetype2
 # OpenBSD (uncomment)
 #MANPREFIX = ${PREFIX}/man

@@ -18,7 +18,7 @@ static int swallowfloating    = 0;        /* 1 means swallow floating windows by
 static int smartgaps          = 0;        /* 1 means no outer gap when there is only one window */
 static int showbar            = 0;        /* 0 means no bar */
 static int topbar             = 0;        /* 0 means bottom bar */
-static char *fonts[]          = { "monospace:pixelsize=24", "NotoColorEmoji:pixelsize=24:antialias=true:autohint=true"}; /* joypixels is  the emoji font*/
+static char *fonts[]          = { "Geist Mono:pixelsize=24", "NotoColorEmoji:pixelsize=24:antialias=true:autohint=true"}; /* joypixels is  the emoji font*/
 
 
 typedef struct {
@@ -111,11 +111,28 @@ static const char col_tags2[]       = "#87b48a";
 static const char col_info1[]       = "#2460de";
 static const char col_info2[]       = "#3a7ef4";
 static const char col_status[]       = "#0e9bef";
-static const char col_border1[]       = "#444444";
-static const char col_border2[]       = "#33CCFF";
+static const char col_border1[]       = "#808080"; /* unfocused: inactive title bar gray */
+static const char col_border2[]       = "#1084d0"; /* focused: Windows 98 title bar blue (navy is invisible on dark terminals) */
+
+/* Windows 95 / Chicago95 bar */
+static const unsigned int bevelpx = 2;    /* thickness of one bevel line; 1 is the original, 2 suits hidpi */
+static char w95_face[]    = "#c0c0c0";    /* button face / taskbar */
+static char w95_hilight[] = "#ffffff";    /* outer highlight */
+static char w95_light[]   = "#dfdfdf";    /* inner highlight */
+static char w95_shadow[]  = "#808080";    /* inner shadow */
+static char w95_dark[]    = "#000000";    /* outer shadow, text */
+static char w95_navy[]    = "#000080";    /* urgent tag, like a flashing taskbar button */
+static char *w95colors[]  = { w95_face, w95_hilight, w95_light, w95_shadow, w95_dark }; /* order of the W95* enum */
+
+/* icons on the tag buttons instead of the text labels; regenerate with ./tagicons.py */
+static const unsigned int tagiconpad = 4; /* space left and right of a tag icon */
+#include "tagicons.h"
+static const char *startlabel = "Start";   /* text beside the first tag's icon; NULL for icon only */
+static char *startfonts[]     = { "Geist Mono:bold:pixelsize=24" };
+
 static char *colors[][3]      = {
     /*                     fg          bg          border */
-    [SchemeNorm]       = { col_font1,  col_info1,  col_border1 },
+    [SchemeNorm]       = { w95_dark,   w95_face,   col_border1 },
     [SchemeSel]        = { col_font2,  col_tags1,  col_border2 },
     [SchemeTitle]      = { col_font2,  col_tags1,  col_border2 },
     [SchemeTag]        = { col_font1,  col_tags1,  col_border1 },
@@ -130,11 +147,12 @@ static char *colors[][3]      = {
     [SchemeBtnPrev]    = { col_tags1,  col_info1,  col_border1 },
     [SchemeBtnNext]    = { col_tags2,  col_info1,  col_border1 },
     [SchemeBtnClose]   = { red,        col_info1,  col_border1 },
-    [SchemeStatus]     = { col_font1,  col_info2,  "#000000" },
-    [SchemeTagsSel]    = { col_font2,  col_tags2,  "#000000" },
-    [SchemeTagsNorm]   = { col_font1,  col_tags1,  "#000000" },
+    [SchemeStatus]     = { w95_dark,   w95_face,   "#000000" },
+    [SchemeTagsSel]    = { w95_dark,   w95_face,   "#000000" },
+    [SchemeTagsNorm]   = { w95_dark,   w95_face,   "#000000" },
     [SchemeInfoSel]    = { col_font2,  col_tags1,  "#000000" },
     [SchemeInfoNorm]   = { col_font1,  col_info1,  "#000000" },
+    [SchemeTagsUrg]    = { w95_hilight, w95_navy,  "#000000" },
 };
 #include <X11/XF86keysym.h>
 #include "shiftview.c"

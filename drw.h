@@ -24,6 +24,7 @@ typedef struct {
 	GC gc;
 	Clr *scheme;
 	Fnt *fonts;
+	int textonly; /* drw_text: skip the background fill */
 } Drw;
 
 /* Drawable abstraction */
