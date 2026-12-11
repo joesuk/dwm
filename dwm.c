@@ -100,9 +100,9 @@ enum { W95Face, W95Hilight, W95Light, W95Shadow, W95Dark, W95Last }; /* bevel co
 enum { BevelRaised, BevelSunken, BevelTray }; /* bevel styles */
 enum { NetSupported, NetWMName, NetWMState, NetWMCheck,
        NetWMFullscreen, NetActiveWindow, NetWMWindowType,
-       NetWMWindowTypeDialog, NetClientList, NetClientInfo, NetLast }; /* EWMH atoms */
+       NetWMWindowTypeDialog, NetClientList, NetClientInfo, NetWMIcon, NetLast }; /* EWMH atoms */
 enum { WMProtocols, WMDelete, WMState, WMTakeFocus, WMLast }; /* default atoms */
-enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkClientWin,
+enum { ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle, ClkClientWin,
        ClkRootWin, ClkLast }; /* clicks */
 
 typedef union {
@@ -139,6 +139,7 @@ struct Client {
 	Client *swallowing;
 	Monitor *mon;
 	Window win;
+	Picture icon;        /* _NET_WM_ICON for the taskbar button, or None */
 };
 
 typedef struct {
@@ -230,6 +231,12 @@ static void drawbevel(int x, int y, int w, int h, int style);
 static void w95fill(int x, int y, int w, int h, int col, int dither);
 static int statustextx(Monitor *m);
 static int tagw(unsigned int i);
+static int taskbuttons(Monitor *m, int *x, int *w);
+static void taskfocus(const Arg *arg);
+static void taskclose(const Arg *arg);
+static void taskzoom(const Arg *arg);
+static void updateicon(Client *c);
+static void freeicon(Client *c);
 static void loadtagicons(void);
 static void drawbars(void);
 static void enternotify(XEvent *e);
@@ -603,6 +610,9 @@ swallow(Client *p, Client *c)
 	Window w = p->win;
 	p->win = c->win;
 	c->win = w;
+	Picture ic = p->icon; /* icons follow their windows */
+	p->icon = c->icon;
+	c->icon = ic;
 	updatetitle(p);
 
 	XWindowChanges wc;
@@ -620,6 +630,8 @@ void
 unswallow(Client *c)
 {
 	c->win = c->swallowing->win;
+	freeicon(c);
+	c->icon = c->swallowing->icon;
 
 	free(c->swallowing);
 	c->swallowing = NULL;
@@ -691,8 +703,21 @@ buttonpress(XEvent *e)
 					dwmblockssig = ch;
 				}
 			}
-		} else
+		} else {
 			click = ClkStatusText;
+			int tx, tw;
+			if (taskbuttons(selmon, &tx, &tw) && ev->x >= tx)
+				for (c = selmon->clients; c; c = c->next) {
+					if (!ISVISIBLE(c))
+						continue;
+					if (ev->x < tx + tw) {
+						click = ClkWinTitle;
+						arg.v = c;
+						break;
+					}
+					tx += tw;
+				}
+		}
 	} else if ((c = wintoclient(ev->window))) {
 		focus(c);
 		restack(selmon);
@@ -702,7 +727,7 @@ buttonpress(XEvent *e)
 	for (i = 0; i < LENGTH(buttons); i++)
 		if (click == buttons[i].click && buttons[i].func && buttons[i].button == ev->button
 		&& CLEANMASK(buttons[i].mask) == CLEANMASK(ev->state))
-			buttons[i].func(click == ClkTagBar && buttons[i].arg.i == 0 ? &arg : &buttons[i].arg);
+			buttons[i].func((click == ClkTagBar || click == ClkWinTitle) && buttons[i].arg.i == 0 ? &arg : &buttons[i].arg);
 }
 
 void
@@ -1033,6 +1058,140 @@ tagw(unsigned int i)
 	return TEXTW(tags[i]);
 }
 
+/* the stretch of bar between the layout symbol and the tray holds one
+ * taskbar button per window on screen; returns how many, the x of the
+ * first and the width of each (shared by drawbar and buttonpress) */
+int
+taskbuttons(Monitor *m, int *x, int *w)
+{
+	int n = 0, end;
+	unsigned int i, occ = 0;
+	Client *c;
+
+	for (c = m->clients; c; c = c->next) {
+		occ |= c->tags == 255 ? 0 : c->tags;
+		n += ISVISIBLE(c);
+	}
+	for (*x = i = 0; i < LENGTH(tags); i++)
+		if (!i || occ & 1 << i || m->tagset[m->seltags] & 1 << i)
+			*x += tagw(i);
+	*x += TEXTW(m->ltsymbol);
+	end = (m == selmon && stext[0] ? statustextx(m) - lrpad / 4 - bevelpx : m->ww) - bevelpx;
+	if (!n || end - *x < n * 8 * (int)bevelpx)
+		return *w = 0;
+	*w = MIN((end - *x) / n, (int)taskbtnmaxw);
+	return n;
+}
+
+/* taskbar button actions; buttonpress hands over the client in arg->v */
+void
+taskfocus(const Arg *arg)
+{
+	Client *c = (Client *)arg->v;
+
+	if (!c)
+		return;
+	focus(c);
+	restack(selmon);
+}
+
+void
+taskclose(const Arg *arg)
+{
+	taskfocus(arg);
+	killclient(&(Arg){0});
+}
+
+void
+taskzoom(const Arg *arg)
+{
+	taskfocus(arg);
+	zoom(&(Arg){0});
+}
+
+void
+freeicon(Client *c)
+{
+	if (c->icon) {
+		XRenderFreePicture(dpy, c->icon);
+		c->icon = None;
+	}
+}
+
+/* read the window's _NET_WM_ICON, take the smallest size that is at least
+ * winiconsize (or the biggest there is), box-filter it down into a
+ * premultiplied winiconsize square and keep it as an XRender picture */
+void
+updateicon(Client *c)
+{
+	Atom type;
+	int format;
+	unsigned long n, extra, *data = NULL, *p, *best = NULL;
+	unsigned long w, h, bw = 0, bh_ = 0, need;
+	unsigned int s = winiconsize, tw, th, ox, oy, dx, dy, sx, sy, sx0, sx1, sy0, sy1;
+	unsigned long a, r, g, bl, k, px, pa;
+	uint32_t *buf;
+	Pixmap pm;
+	GC gc;
+	XImage *img;
+
+	freeicon(c);
+	if (XGetWindowProperty(dpy, c->win, netatom[NetWMIcon], 0L, 1L << 22, False,
+		AnyPropertyType, &type, &format, &n, &extra, (unsigned char **)&data) != Success
+		|| !data)
+		return;
+	/* the property is a run of (width, height, width*height ARGB pixels) */
+	for (p = data; format == 32 && n - (p - data) >= 2; p += 2 + w * h) {
+		w = p[0], h = p[1];
+		if (!w || !h || w > 1024 || h > 1024 || w * h > n - (p - data) - 2)
+			break;
+		need = MIN(w, h) >= s;
+		if (!best || (need && (MIN(bw, bh_) < s || w * h < bw * bh_))
+		|| (!need && MIN(bw, bh_) < s && w * h > bw * bh_))
+			best = p, bw = w, bh_ = h;
+	}
+	if (!best) {
+		XFree(data);
+		return;
+	}
+
+	/* keep the aspect ratio and center inside the square */
+	tw = bw >= bh_ ? s : MAX(1, s * bw / bh_);
+	th = bh_ >= bw ? s : MAX(1, s * bh_ / bw);
+	ox = (s - tw) / 2, oy = (s - th) / 2;
+	buf = ecalloc(s * s, sizeof(uint32_t));
+	for (dy = 0; dy < th; dy++) {
+		sy0 = dy * bh_ / th, sy1 = MAX(sy0 + 1, (dy + 1) * bh_ / th);
+		for (dx = 0; dx < tw; dx++) {
+			sx0 = dx * bw / tw, sx1 = MAX(sx0 + 1, (dx + 1) * bw / tw);
+			a = r = g = bl = k = 0;
+			for (sy = sy0; sy < sy1; sy++)
+				for (sx = sx0; sx < sx1; sx++, k++) {
+					px = best[2 + sy * bw + sx] & 0xffffffff;
+					pa = px >> 24;
+					a += pa;
+					r += (px >> 16 & 0xff) * pa / 255;
+					g += (px >> 8 & 0xff) * pa / 255;
+					bl += (px & 0xff) * pa / 255;
+				}
+			buf[(oy + dy) * s + ox + dx] =
+				(uint32_t)(a / k) << 24 | (uint32_t)(r / k) << 16 | (uint32_t)(g / k) << 8 | (uint32_t)(bl / k);
+		}
+	}
+	XFree(data);
+
+	pm = XCreatePixmap(dpy, root, s, s, 32);
+	gc = XCreateGC(dpy, pm, 0, NULL);
+	img = XCreateImage(dpy, NULL, 32, ZPixmap, 0, (char *)buf, s, s, 32, 0);
+	img->byte_order = ImageByteOrder(dpy) == LSBFirst ? LSBFirst : MSBFirst;
+	XPutImage(dpy, pm, gc, img, 0, 0, 0, 0, s, s);
+	XDestroyImage(img); /* frees buf */
+	c->icon = XRenderCreatePicture(dpy, pm,
+		XRenderFindStandardFormat(dpy, PictStandardARGB32), 0, NULL);
+	XFreeGC(dpy, gc);
+	XFreePixmap(dpy, pm);
+}
+
 /* upload the icons from tagicons.h to the X server once */
 void
 loadtagicons(void)
@@ -1147,6 +1306,38 @@ drawbar(Monitor *m)
 	if (m->ww - tw - x > w) {
 		drw_setscheme(drw, scheme[SchemeNorm]);
 		drw_text(drw, x, by, w, bth, lrpad / 2, m->ltsymbol, 0);
+	}
+
+	/* one taskbar button per window on screen: icon and title, pressed in
+	 * and dithered for the focused window, navy when it wants attention */
+	if (taskbuttons(m, &x, &w)) {
+		barpic = XRenderCreatePicture(dpy, drw->drawable,
+			XRenderFindVisualFormat(dpy, DefaultVisual(dpy, screen)), 0, NULL);
+		for (c = m->clients; c; c = c->next) {
+			if (!ISVISIBLE(c))
+				continue;
+			sel = c == m->sel;
+			if (c->isurgent) {
+				XSetForeground(dpy, drw->gc, scheme[SchemeTagsUrg][ColBg].pixel);
+				XFillRectangle(dpy, drw->drawable, drw->gc, x + b, by, w - 2 * b, bth);
+			} else
+				w95fill(x + b, by, w - 2 * b, bth, W95Face, sel);
+			drawbevel(x + b, by, w - 2 * b, bth, sel ? BevelSunken : BevelRaised);
+			int tx = x + 4 * b + tagiconpad + (sel ? b : 0);
+			int tend = x + w - 4 * b;
+			if (c->icon && tx + (int)winiconsize <= tend) {
+				XRenderComposite(dpy, PictOpOver, c->icon, None, barpic, 0, 0, 0, 0,
+					tx, by + (bth - (int)winiconsize) / 2 + (sel ? b : 0),
+					winiconsize, winiconsize);
+				tx += winiconsize + tagiconpad;
+			}
+			if (tend - tx > 0) {
+				drw_setscheme(drw, scheme[c->isurgent ? SchemeTagsUrg : SchemeNorm]);
+				drw_text(drw, tx, by + 2 * b + (sel ? b : 0), tend - tx, bth - 4 * b, 0, c->name, 0);
+			}
+			x += w;
+		}
+		XRenderFreePicture(dpy, barpic);
 	}
 
 	drw->textonly = 0;
@@ -1462,6 +1653,7 @@ manage(Window w, XWindowAttributes *wa)
 	c->cfact = 1.0;
 
 	updatetitle(c);
+	updateicon(c);
 	if (XGetTransientForHint(dpy, w, &trans) && (t = wintoclient(trans))) {
 		c->mon = t->mon;
 		c->tags = t->tags;
@@ -1712,8 +1904,16 @@ propertynotify(XEvent *e)
 			drawbars();
 			break;
 		}
-		if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName])
+		if (ev->atom == XA_WM_NAME || ev->atom == netatom[NetWMName]) {
 			updatetitle(c);
+			if (ISVISIBLE(c))
+				drawbar(c->mon);
+		}
+		if (ev->atom == netatom[NetWMIcon]) {
+			updateicon(c);
+			if (ISVISIBLE(c))
+				drawbar(c->mon);
+		}
 		if (ev->atom == netatom[NetWMWindowType])
 			updatewindowtype(c);
 	}
@@ -2132,6 +2332,7 @@ setup(void)
 	netatom[NetWMWindowTypeDialog] = XInternAtom(dpy, "_NET_WM_WINDOW_TYPE_DIALOG", False);
 	netatom[NetClientList] = XInternAtom(dpy, "_NET_CLIENT_LIST", False);
 	netatom[NetClientInfo] = XInternAtom(dpy, "_NET_CLIENT_INFO", False);
+	netatom[NetWMIcon] = XInternAtom(dpy, "_NET_WM_ICON", False);
 	/* init cursors */
 	cursor[CurNormal] = drw_cur_create(drw, XC_left_ptr);
 	cursor[CurResize] = drw_cur_create(drw, XC_sizing);
@@ -2422,6 +2623,7 @@ unmanage(Client *c, int destroyed)
 
 	Client *s = swallowingclient(c->win);
 	if (s) {
+		freeicon(s->swallowing);
 		free(s->swallowing);
 		s->swallowing = NULL;
 		arrange(m);
@@ -2443,6 +2645,7 @@ unmanage(Client *c, int destroyed)
 		XSetErrorHandler(xerror);
 		XUngrabServer(dpy);
 	}
+	freeicon(c);
 	free(c);
 
 	if (!s) {

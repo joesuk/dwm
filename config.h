@@ -131,6 +131,10 @@ static const unsigned int tagiconpad = 4; /* space left and right of a tag icon 
 static const char *startlabel = "Start";   /* text beside the first tag's icon; NULL for icon only */
 static char *startfonts[]     = { "Geist Mono:bold:pixelsize=24" };
 
+/* taskbar: a button per window on screen, between the layout symbol and the tray */
+static const unsigned int taskbtnmaxw = 420;          /* widest a window button gets */
+static const unsigned int winiconsize = TAGICON_SIZE; /* app icon on the button, square */
+
 static char *colors[][3]      = {
     /*                     fg          bg          border */
     [SchemeNorm]       = { w95_dark,   w95_face,   col_border1 },
@@ -344,8 +348,12 @@ static const Key keys[] = {
 /* click can be ClkTagBar, ClkLtSymbol, ClkStatusText, ClkWinTitle, ClkClientWin, or ClkRootWin */
 static const Button buttons[] = {
 	/* click                event mask      button          function        argument */
+	{ ClkWinTitle,          0,              Button1,        taskfocus,      {0} },
+	{ ClkWinTitle,          0,              Button2,        taskclose,      {0} },
+	{ ClkWinTitle,          0,              Button3,        taskzoom,       {0} },
+	{ ClkWinTitle,          0,              Button4,        focusstack,     {.i = INC(-1)} },
+	{ ClkWinTitle,          0,              Button5,        focusstack,     {.i = INC(+1)} },
 #ifndef __OpenBSD__
-	/* { ClkWinTitle,          0,              Button2,        zoom,           {0} }, */
 	{ ClkStatusText,        0,              Button1,        sigdwmblocks,   {.i = 1} },
 	{ ClkStatusText,        0,              Button2,        sigdwmblocks,   {.i = 2} },
 	{ ClkStatusText,        0,              Button3,        sigdwmblocks,   {.i = 3} },
