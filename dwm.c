@@ -914,9 +914,9 @@ createmon(void)
 	m->gappiv = gappiv;
 	m->gappoh = gappoh;
 	m->gappov = gappov;
-	m->lt[0] = &layouts[0];
-	m->lt[1] = &layouts[1 % LENGTH(layouts)];
-	snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", layouts[0].symbol);
+	m->lt[0] = &layouts[deflayout];
+	m->lt[1] = &layouts[deflayout ? 0 : 1 % LENGTH(layouts)];
+	snprintf(m->ltsymbol, sizeof(m->ltsymbol), "%s", m->lt[0]->symbol);
 	m->pertag = ecalloc(1, sizeof(Pertag));
 	m->pertag->curtag = m->pertag->prevtag = 1;
 	for (i = 0; i <= LENGTH(tags); i++) {

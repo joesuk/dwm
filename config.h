@@ -57,6 +57,7 @@ static float lfact     = 0.50; /* left/right balance of side stacks in |M| [0.05
 static int nmaster     = 1;    /* number of clients in master area */
 static int resizehints = 0;    /* 1 means respect size hints in tiled resizals */
 static const int lockfullscreen = 1; /* 1 will force focus on the fullscreen window */
+static const unsigned int deflayout = 8; /* index into layouts[] used at startup: 8 = columns (Mod+o) */
 #define FORCE_VSPLIT 1  /* nrowgrid layout: force two clients to always split vertically */
 #include "vanitygaps.c"
 static const Layout layouts[] = {
