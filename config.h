@@ -49,6 +49,9 @@ static const Rule rules[] = {
 	{ TERMCLASS,  "bg",        NULL,       	 1 << 7,      0,           1,          0,         -1 },
 	{ TERMCLASS,  "spterm",    NULL,       	 SPTAG(0),    1,           1,          0,         -1 },
 	{ TERMCLASS,  "spcalc",    NULL,       	 SPTAG(1),    1,           1,          0,         -1 },
+	/* Claude's throwaway test windows (st -n claudetest, chromium --class=claudetest) go to tag 9 */
+	{ NULL,       "claudetest", NULL,        1 << 8,      0,           0,          1,         -1 },
+	{ "claudetest", NULL,      NULL,         1 << 8,      0,           0,          1,         -1 },
 };
 
 /* layout(s) */
