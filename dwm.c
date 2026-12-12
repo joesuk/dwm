@@ -334,6 +334,7 @@ static int isdescprocess(pid_t p, pid_t c);
 static Client *swallowingclient(Window w);
 static Client *termforwin(const Client *c);
 static pid_t winpid(Window w);
+static int pidhasenv(pid_t pid, const char *kv);
 
 
 /* variables */
@@ -483,6 +484,12 @@ applyrules(Client *c)
 		XFree(ch.res_class);
 	if (ch.res_name)
 		XFree(ch.res_name);
+	/* anything Claude launches for testing (CLAUDETEST=1 in its environment)
+	 * goes to tag 9 and never swallows the terminal it came from */
+	if (c->pid && pidhasenv(c->pid, "CLAUDETEST=1")) {
+		c->tags = 1 << 8;
+		c->noswallow = 1;
+	}
 	c->tags = c->tags & TAGMASK ? c->tags & TAGMASK : (c->mon->tagset[c->mon->seltags] & ~SPTAGMASK);
 }
 
@@ -2926,6 +2933,27 @@ view(const Arg *arg)
 	}
 	focus(NULL);
 	arrange(selmon);
+}
+
+int
+pidhasenv(pid_t pid, const char *kv)
+{
+	char path[64], buf[65536];
+	size_t n, len = strlen(kv), i = 0;
+	FILE *f;
+
+	snprintf(path, sizeof path, "/proc/%d/environ", (int)pid);
+	if (!(f = fopen(path, "r")))
+		return 0;
+	n = fread(buf, 1, sizeof buf - 1, f);
+	fclose(f);
+	buf[n] = '\0';
+	while (i < n) {
+		if (!strncmp(buf + i, kv, len) && buf[i + len] == '\0')
+			return 1;
+		i += strlen(buf + i) + 1;
+	}
+	return 0;
 }
 
 pid_t
