@@ -131,8 +131,8 @@ static char *w95colors[]  = { w95_face, w95_hilight, w95_light, w95_shadow, w95_
 /* icons on the tag buttons instead of the text labels; regenerate with ./tagicons.py */
 static const unsigned int tagiconpad = 4; /* space left and right of a tag icon */
 #include "tagicons.h"
-static const char *startlabel = "Start";   /* text beside the first tag's icon; NULL for icon only */
-static char *startfonts[]     = { "Geist Mono:bold:pixelsize=24" };
+static const char *startlabel = "시작";    /* text beside the first tag's icon; NULL for icon only */
+static char *startfonts[]     = { "Noto Sans CJK KR:bold:pixelsize=22", "Geist Mono:bold:pixelsize=24" };
 
 /* taskbar: a button per window on screen, between the layout symbol and the tray */
 static const unsigned int taskbtnmaxw = 420;          /* widest a window button gets */
