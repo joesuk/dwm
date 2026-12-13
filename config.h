@@ -277,6 +277,8 @@ static const Key keys[] = {
 	{ MODKEY,			XK_F3,		spawn,		{.v = (const char*[]){ "displayselect", NULL } } },
 	{ MODKEY|ShiftMask,			XK_F3,		spawn,		SHCMD("maim ~/dox/pix/screenshots/$(date '+%y%m%d-%H%M-%S').png") },
 	{ MODKEY,			XK_F4,		spawn,		SHCMD(TERMINAL " -e pulsemixer; kill -44 $(pidof dwmblocks)") },
+	{ MODKEY|ShiftMask,		XK_F4,		spawn,		{.v = (const char*[]){ "sinktoggle", NULL } } },
+	{ MODKEY|ControlMask,		XK_F4,		spawn,		{.v = (const char*[]){ "sinktoggle", "-m", NULL } } },
 	{ MODKEY,			XK_F5,		spawn,		{.v = (const char*[]){ "togglexcolors", NULL } } },
 	{ MODKEY|ShiftMask,			XK_F5,		spawn,		{.v = (const char*[]){ "toggleredshift", NULL } } },
 	{ MODKEY,			XK_F6,		spawn,		{.v = (const char*[]){ "torwrap", NULL } } },
