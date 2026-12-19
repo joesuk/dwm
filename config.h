@@ -289,7 +289,7 @@ static const Key keys[] = {
 	{ MODKEY|ShiftMask,			XK_F9,		spawn,		{.v = (const char*[]){ "unmounter", NULL } } },
 	{ MODKEY,			XK_F10,		spawn,		SHCMD("gitpull") },
 	{ MODKEY|ShiftMask,		XK_F10,		spawn,		SHCMD("gitpush") },
-	{ MODKEY,			XK_F11,		spawn,		SHCMD("v4l2-ctl -d /dev/v4l/by-id/usb-Generic_Laptop_Camera_200901010001-video-index0 --set-ctrl=exposure_dynamic_framerate=0,power_line_frequency=1,gamma=150; mpv --untimed --no-cache --no-osc --profile=low-latency --input-conf=/dev/null --title=webcam --contrast=32 --hwdec=vaapi-copy --hwdec-codecs=mjpeg --demuxer-lavf-o=input_format=mjpeg,video_size=1920x1080,framerate=30 av://v4l2:/dev/v4l/by-id/usb-Generic_Laptop_Camera_200901010001-video-index0") },
+	{ MODKEY,			XK_F11,		spawn,		SHCMD("webcam builtin --input-conf=/dev/null") },
 	{ MODKEY|ShiftMask,			XK_F11,		spawn,		SHCMD("reset_connman") },
 	/*{ MODKEY,			XK_F12,		spawn,		SHCMD("remaps") },*/
 	{ MODKEY,			XK_F12,		spawn,		{.v = (const char*[]){"sh", "-c", "remaps 2>/tmp/remaps.log", NULL } } },
